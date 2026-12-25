@@ -1,7 +1,9 @@
 #include "win32pp/core/layered.hpp"
+#include "win32pp/core/level.hpp"
 
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -101,6 +103,21 @@ struct win32pp::apply_one<int> {
     };
 };
 
+struct tag_a {};
+struct tag_b {};
+struct tag_c {};
+
+struct tagged_val {
+    int v = 0;
+    template<typename Base>
+    struct apply : win32pp::open_level_base<Base, tag_a> {
+        using base_t = win32pp::open_level_base<Base, tag_a>;
+        int val;
+        apply(auto&& base, tagged_val d) : base_t(std::forward<decltype(base)>(base)), val(d.v) {}
+        int value() const noexcept { return val; }
+    };
+};
+
 int main() {
     // 1. Default base + CTAD + move-only descriptor
     {
@@ -175,6 +192,48 @@ int main() {
         win32pp::layered b{ a };
         static_assert(std::is_same_v<decltype(a), decltype(b)>);
         REQUIRE(b.x == 5 && b.y == 6);
+    }
+
+    // 7. open_level & invalid_t in layered chain
+    {
+        using namespace win32pp;
+        static_assert(invalid == invalid);
+        static_assert(invalid != 0);
+        static_assert(0 != invalid);
+        constexpr std::size_t sentinel = invalid;
+        static_assert(sentinel == std::numeric_limits<std::size_t>::max());
+
+        layered obj{
+            open_level<tag_a>{},
+            open_level<tag_b>{},
+            open_level<tag_a>{},
+            open_level<tag_a>{},
+            open_level<tag_b>{}
+        };
+
+        using T = decltype(obj);
+        static_assert(T::level_of<tag_a>() == 2);
+        static_assert(T::level_of<tag_b>() == 1);
+        static_assert(T::level_of<tag_c>() == invalid);
+    }
+
+    // 8. CRTP-free open_level_base<Base, Tag> + apply_each::get_level<Tag, N>()
+    {
+        using namespace win32pp;
+
+        layered obj{
+            tagged_val{ 10 },
+            open_level<tag_b>{},
+            tagged_val{ 20 },
+            middle_stateless{}
+        };
+
+        static_assert(level_count_v<decltype(obj), tag_a> == 2);
+        REQUIRE(obj.get_level<tag_a>().value() == 20);
+        REQUIRE((obj.get_level<tag_a, 1>().value()) == 20);
+        REQUIRE((obj.get_level<tag_a, 0>().value()) == 10);
+        const auto& cobj = obj;
+        REQUIRE((cobj.get_level<tag_a, 0>().value()) == 10);
     }
 
     std::cout << "[test_layered] All checks passed!\n";

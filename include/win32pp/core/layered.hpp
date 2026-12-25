@@ -1,5 +1,7 @@
 #pragma once
 
+#include "win32pp/core/level.hpp"
+
 #include <concepts>
 #include <cstddef>
 #include <tuple>
@@ -91,7 +93,8 @@ struct apply_each<> {
 template<typename T, typename... Ts>
 struct apply_each<T, Ts...>
     : apply_one<T>::template apply<apply_each<Ts...>> {
-    using applied_t = typename apply_one<T>::template apply<apply_each<Ts...>>;
+    using prev_t    = apply_each<Ts...>;
+    using applied_t = typename apply_one<T>::template apply<prev_t>;
 
     apply_each() = default;
 
@@ -118,6 +121,41 @@ struct apply_each<T, Ts...>
         requires detail::default_head<applied_t, arg_cursor<I, Tuple>>
     explicit apply_each(arg_cursor<I, Tuple>)
         : applied_t() {}
+
+    // Compile-time level lookup hosted on apply_each (avoids CRTP Derived in open_level_base)
+    template<typename Tag, std::size_t N = applied_t::template level_of<Tag>()>
+        requires (has_level<applied_t, Tag> && N <= applied_t::template level_of<Tag>())
+    constexpr auto& get_level() noexcept {
+        constexpr bool prev_has_n = []() constexpr {
+            if constexpr (has_level<prev_t, Tag>) {
+                return prev_t::template level_of<Tag>() == N;
+            } else {
+                return false;
+            }
+        }();
+        if constexpr (applied_t::template level_of<Tag>() == N && !prev_has_n) {
+            return static_cast<applied_t&>(*this);
+        } else {
+            return prev_t::template get_level<Tag, N>();
+        }
+    }
+
+    template<typename Tag, std::size_t N = applied_t::template level_of<Tag>()>
+        requires (has_level<applied_t, Tag> && N <= applied_t::template level_of<Tag>())
+    constexpr const auto& get_level() const noexcept {
+        constexpr bool prev_has_n = []() constexpr {
+            if constexpr (has_level<prev_t, Tag>) {
+                return prev_t::template level_of<Tag>() == N;
+            } else {
+                return false;
+            }
+        }();
+        if constexpr (applied_t::template level_of<Tag>() == N && !prev_has_n) {
+            return static_cast<const applied_t&>(*this);
+        } else {
+            return prev_t::template get_level<Tag, N>();
+        }
+    }
 };
 
 // ============================================================
